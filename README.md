@@ -1,111 +1,97 @@
-# SlapBack
+# BeatMac
 
-Slap your MacBook, it swears back. A menu bar app in the spirit of SlapMac / spank:
-it reads the motion sensor (accelerometer + gyroscope) hidden in Apple Silicon
-MacBooks, detects slaps and turns, and plays an English swear clip — angrier and
-louder the harder you hit or the faster you turn it.
+Slap your MacBook and it swears back. Turn it around and it screams.
 
-## Build & run
+A macOS menu bar app that reads the motion sensor (accelerometer + gyroscope) built
+into Apple Silicon MacBooks. The harder you slap or the faster you turn the Mac, the
+angrier and louder the reaction.
+
+## Requirements
+
+- Apple Silicon MacBook (tested on an M4 MacBook Pro)
+- macOS 13 or later
+- Xcode Command Line Tools
+
+## Quick start
 
 ```bash
 ./build.sh
 open build/SlapBack.app
 ```
 
-Needs only the Xcode Command Line Tools. Copy `build/SlapBack.app` to `/Applications`
-if you want to keep it, and enable **Launch at Login** from its menu.
+To keep it, copy `build/SlapBack.app` to `/Applications` and turn on **Launch at Login**
+in its menu.
 
-## Menu
+**If the menu says the sensor is asleep**, choose **Install Sensor Helper** (asks for an
+admin password). Only root can wake the sensor, so the app installs a small helper
+(`slapd`) as a launchd daemon. It wakes the sensor at boot and after sleep. Remove it
+from the same menu or with `sudo Resources/helper.sh uninstall`.
 
-- **Enabled** (⌘E) — on/off
-- **Sensor** — live sample rate, current vibration level (g) and turning speed (°/s)
-- **Last hit** — peak of the last bump and whether it counted as a slap
-- **Last turn** — angle and peak speed of the last turn
-- **Sensitivity** — the minimum peak (g) that counts as a slap (default ≈ 0.13 g; on an
-  M4 MacBook Pro light slaps peak at 0.13–0.19 g, firm ones at 0.3–0.8 g, clicks,
-  typing and handling reach up to ~0.10 g). Swears while you type? Move it left.
-- **Swear When Turned** and **Turning — swears after N°** (15–180°, default 45°) — turn
-  the Mac (rotate it on the desk, pick it up and turn it…) and it swears once per turn.
-  The angle is the real change of orientation, so wobbling while carrying it does not
-  add up. The faster the turn, the angrier.
-- **Harder Slap → Angrier Swear** — a light slap gets a muttered "dammit", a hard one
-  a screamed "FUCK!" (see *Matching force to swear* below)
-- **Volume** and **Louder When You Slap Harder**
-- **Slap Sounds, Mild → Furious** and **Turn Sounds, Slow → Fast** — every clip in ranked
-  order, grouped into thirds; click to play
-- **Play Random Sound**, **Open Sounds Folder…** — drop in any `.m4a/.mp3/.wav/.aiff/.caf`
-- **Open Log…** — `~/Library/Logs/SlapBack.log`, handy for calibrating sensitivity
+## Settings
 
-## How it works
+All settings live in the menu bar menu:
 
-- `Sources/Shared/Sensor.swift` — opens `AppleSPUHIDDevice` (vendor page `0xFF00`,
-  usage 3 = accelerometer in g, usage 9 = gyroscope in °/s) through IOKit HID.
-  22-byte reports at ~800 Hz, x/y/z as little-endian Q16 Int32 at offsets 6/10/14.
-  Samples are integrated using the sensor's own report timestamps (mach time), so
-  reports that arrive late or in bursts still give the right angle; brief losses
-  (≤ 0.2 s) are bridged at the last known speed. The devices are scheduled in the
-  run loop's common modes, so data keeps flowing while the menu is open.
-  - *Slaps:* a ~8 Hz high-pass removes gravity and tilting; an impulse above 6× the
-    background noise is captured for 40 ms and its peak reported.
-  - *Turns:* the angular velocity is integrated into an orientation (quaternion), so
-    back-and-forth wobble cancels out and only a real change of orientation counts.
-    A turn starts above 8°/s and ends after 0.5 s below 4°/s. It swears once the net
-    rotation passes the set angle; short pauses before that (re-gripping) keep adding
-    up, a 0.25 s pause after it re-arms for the next turn, and continuous spinning
-    swears again every 180°. Turn force = `log(peak / 50°/s) / log(10)`: 50°/s → 0 %,
-    ordinary hand turns (170–300°/s measured) ≈ 50–80 %, 500°/s → 100 %.
-  - *Slap or handling?* Grabbing and turning the Mac jolts the accelerometer as hard
-    as a real slap (0.7 g measured), so each bump waits 0.15 s for the gyroscope and
-    is ignored when the Mac's orientation changed ≥ 4° around it (a slap rocks it back
-    and forth and ends where it started), when it happens mid-turn after ≥ 8°, or
-    within 0.8 s after a turn of ≥ 20° ended (putting it down).
-- `Sources/App` — menu bar app; applies the sensitivity threshold, a 0.5 s cooldown
-  and maps force to volume. Sounds are shuffled without repeats. App Nap is disabled
-  (`NSAppSleepDisabled` + a user-initiated activity): without it macOS suspended the
-  windowless app for ~20 s at a time and every slap or turn in that window was lost.
-- `Sources/Helper` — `slapd`, a small root helper. Any process may *read* the sensor
-  while it streams, but only root can *wake* it. It is sometimes already awake
-  (WindowServer keeps a client open), yet on an M4 MacBook Pro it stayed asleep after
-  a restart — so in practice you want the helper. If the menu says the sensor is
-  asleep, *Install Sensor Helper* (admin password) installs `slapd` as a launchd
-  daemon (`local.slapback.slapd`) that wakes the sensor at boot and after sleep;
-  remove it from the same menu or with `sudo Resources/helper.sh uninstall`.
-- `./build/SlapBack.app/Contents/Resources/slapd --debug` prints live sensor levels
-  and hits — useful to calibrate.
+| Setting | What it does |
+|---|---|
+| **Enabled** (⌘E) | Turns the app on or off |
+| **Sensitivity** | Minimum slap strength (default ≈ 0.13 g). If it swears while you type, move it left. |
+| **Swear When Turned** | Reacts when you turn the Mac, once per turn, after a set angle (15–180°, default 45°) |
+| **Harder Slap → Angrier Swear** | A light slap gets a muttered "dammit", a hard one a screamed "FUCK!" |
+| **Volume** / **Louder When You Slap Harder** | Base volume, and whether it scales with force |
 
-## Matching force to swear
-
-Every clip is analyzed when the app loads it (`Sources/App/SoundAnalysis.swift`), so
-clips you add are ranked too:
-
-- **loudness** — max momentary loudness (400 ms, K-weighted, ≈ LUFS). All clips are
-  peak-normalized, so this measures how dense/loud a clip *sounds*;
-- **vocal effort** — share of 1–5 kHz energy in the speech band; shouting pushes
-  energy up there, calm speech does not.
-
-Both are standardized across the set and added up; clips are sorted mild → furious.
-A slap's force is `log(peak / threshold) / log(6)` clamped to 0…1 (with the default
-threshold: 0.15 g ≈ 8 %, 0.4 g ≈ 63 %, 0.8 g = 100 %). The app picks randomly among
-the ~5 clips ranked closest to that position, avoiding the last three played.
-
-Print the ranking: `swiftc -parse-as-library Tools/rank-sounds.swift
-Sources/App/SoundAnalysis.swift -o build/rank-sounds && build/rank-sounds Resources/Sounds`
-
-Simulate without touching the Mac: `printf 'sim 0.4' | nc -u -w0 127.0.0.1 47474` (slap,
-peak in g) or `printf 'simturn 90 180' | nc -u -w0 127.0.0.1 47474` (turn: degrees, peak °/s).
+The menu also shows live sensor readings, the last slap and turn, lets you play any clip,
+open the sounds folder and open the log (`~/Library/Logs/SlapBack.log`).
 
 ## Sounds
 
-All clips come from [Freesound](https://freesound.org), CC0 or CC BY, trimmed and
-normalized with `Tools/prep-sounds.swift` (`--split` cuts multi-take recordings at
-pauses). Authors and licenses: `Resources/CREDITS.md`.
+| Set | Clips | Content |
+|---|---|---|
+| Slap sounds (`Resources/Sounds`) | 36 | Swearing, from "dammit" to "DAMN YOU!!" |
+| Turn sounds (`Resources/TurnSounds`) | 41 | "Whoa", "oh no", "help me", screams, retching |
 
-- **Slap sounds** (`Resources/Sounds`, 36 clips) — English swearing: "dammit", "shit",
-  "fuck you", "holy shit", "DAMN YOU!!"…
-- **Turn sounds** (`Resources/TurnSounds`, 41 clips) — being turned around: "whoa",
-  "uh oh", "oh no", "wee", "help me", "oh shit oh shit", retching and belching from
-  dizziness, falling and roller-coaster screams, Wilhelm screams. Slow turns get the
-  quiet ones, fast spins the screams. If that folder is empty, turns use the slap sounds.
+On first launch the clips are copied to `~/Library/Application Support/SlapBack/`.
+Add or remove clips there (**Open Sounds Folder…**). Supported formats: `.m4a`, `.mp3`,
+`.wav`, `.aiff`, `.caf`. New clips are ranked automatically.
 
-The app copies both sets to `~/Library/Application Support/SlapBack/Sounds` and
-`…/Turn Sounds` on first launch; add or delete clips there (menu → Open Sounds Folder…).
+All clips are from [Freesound](https://freesound.org) under CC0 or CC BY. Authors and
+licenses are listed in [`Resources/CREDITS.md`](Resources/CREDITS.md).
+
+## How it works
+
+- **Slap detection:** the accelerometer signal is high-pass filtered (removes gravity
+  and tilt). A spike above 6× the background noise counts as a hit.
+- **Turn detection:** the gyroscope is integrated into an orientation, so wobbling
+  cancels out and only a real change of orientation counts.
+- **Slap vs. handling:** picking up or turning the Mac jolts the accelerometer as much as
+  a slap. A hit is ignored if the orientation changed around it or a turn just ended.
+- **Picking a clip:** each clip gets an intensity score from its loudness and vocal
+  effort (share of 1–5 kHz energy). Clips are sorted mild → furious, and the app picks
+  randomly among the clips closest to the force of the slap or the speed of the turn.
+
+## Development
+
+| Path | Contents |
+|---|---|
+| `Sources/Shared` | Sensor access over IOKit HID, app ↔ helper protocol |
+| `Sources/App` | Menu bar app, sound bank and clip analysis |
+| `Sources/Helper` | `slapd`, the root helper that wakes the sensor |
+| `Tools` | Clip prep, clip ranking, icon rendering |
+
+Useful commands:
+
+```bash
+# Live sensor levels and detected hits
+./build/SlapBack.app/Contents/Resources/slapd --debug
+
+# Simulate a slap (peak in g) or a turn (degrees, peak °/s) without touching the Mac
+printf 'sim 0.4' | nc -u -w0 127.0.0.1 47474
+printf 'simturn 90 180' | nc -u -w0 127.0.0.1 47474
+
+# Print clips ranked mild → furious
+swiftc -parse-as-library Tools/rank-sounds.swift Sources/App/SoundAnalysis.swift -o build/rank-sounds
+build/rank-sounds Resources/Sounds
+
+# Trim and normalize a new clip (--split cuts a multi-take recording at pauses)
+swiftc Tools/prep-sounds.swift -o build/prep-sounds
+build/prep-sounds input.wav Resources/Sounds/my-clip.m4a
+```
